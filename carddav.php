@@ -150,6 +150,9 @@ final class carddav extends rcube_plugin implements RcmInterface
         MStilkerich\CardDavClient\Config::init($infra->logger(), $infra->httpLogger(), [
             'timeout' => $admPrefs->davTimeout,
             'connect_timeout' => min(15, $admPrefs->davTimeout),
+            'parallel_card_fetch' => $admPrefs->parallelCardFetch,
+            'card_fetch_retries' => $admPrefs->cardFetchRetries,
+            'card_fetch_retry_delay_ms' => $admPrefs->cardFetchRetryDelayMs,
         ]);
     }
 

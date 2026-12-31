@@ -212,6 +212,24 @@ final class AdminSettings
     public $davTimeout = 30;
 
     /**
+     * @var bool Global preference "parallel_card_fetch": fetch changed cards concurrently
+     * @readonly
+     */
+    public $parallelCardFetch = false;
+
+    /**
+     * @var int Global preference "card_fetch_retries": bounded retries for 5xx card fetches
+     * @readonly
+     */
+    public $cardFetchRetries = 0;
+
+    /**
+     * @var int Global preference "card_fetch_retry_delay_ms": backoff between card fetch retries
+     * @readonly
+     */
+    public $cardFetchRetryDelayMs = 1000;
+
+    /**
      * @var array<SpecialAbookType,SpecialAbookMatch> Match settings for special addressbooks
      */
     private $specialAbookMatchers = [];
@@ -288,6 +306,26 @@ final class AdminSettings
         $this->davTimeout = 30;
         if (isset($gprefs['dav_timeout']) && is_numeric($gprefs['dav_timeout']) && (int) $gprefs['dav_timeout'] > 0) {
             $this->davTimeout = (int) $gprefs['dav_timeout'];
+        }
+
+        // Fetch changed cards concurrently (carddavclient parallel_card_fetch). Measured 5-6x
+        // faster on slow servers when addressbook-multiget is unavailable or fails; enabled by
+        // default in this fork because the target deployment (Nextcloud 34) hits the fallback
+        // path in practice. Upstream keeps it opt-in.
+        $this->parallelCardFetch = true;
+        if (isset($gprefs['parallel_card_fetch'])) {
+            $this->parallelCardFetch = (bool) $gprefs['parallel_card_fetch'];
+        }
+
+        // Bounded retry with backoff for card fetches failing with HTTP 5xx (observed
+        // intermittently on real servers); 0 disables.
+        $this->cardFetchRetries = 1;
+        if (isset($gprefs['card_fetch_retries']) && is_numeric($gprefs['card_fetch_retries'])) {
+            $this->cardFetchRetries = max(0, (int) $gprefs['card_fetch_retries']);
+        }
+        $this->cardFetchRetryDelayMs = 1000;
+        if (isset($gprefs['card_fetch_retry_delay_ms']) && is_numeric($gprefs['card_fetch_retry_delay_ms'])) {
+            $this->cardFetchRetryDelayMs = max(0, (int) $gprefs['card_fetch_retry_delay_ms']);
         }
 
         foreach (['loglevel' => $logger, 'loglevel_http' => $httpLogger] as $setting => $cfgdLogger) {

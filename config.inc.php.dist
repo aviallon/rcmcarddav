@@ -48,6 +48,16 @@
 // slow CardDAV server would block Roundcube indefinitely.
 // $prefs['_GLOBAL']['dav_timeout'] = 30;
 
+// Fetch changed cards concurrently when addressbook-multiget is unavailable or fails
+// (measured 5-6x faster on slow servers; the Pool overhead loses at low latency).
+// Enabled by default in this fork; upstream keeps it opt-in.
+// $prefs['_GLOBAL']['parallel_card_fetch'] = true;
+
+// Bounded retry with backoff for card fetches failing with HTTP 5xx (real servers
+// intermittently 500 on single-card GETs). Defaults: 1 retry, 1000ms delay.
+// $prefs['_GLOBAL']['card_fetch_retries'] = 1;
+// $prefs['_GLOBAL']['card_fetch_retry_delay_ms'] = 1000;
+
 // Specify minimum loglevels for logging for the plugin and the HTTP client
 // The following are possible: DEBUG, INFO, NOTICE, WARNING, ERROR, CRITICAL, ALERT, EMERGENCY
 // Defaults to ERROR

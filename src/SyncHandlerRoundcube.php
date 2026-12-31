@@ -366,7 +366,6 @@ final class SyncHandlerRoundcube implements SyncHandler
             if (!isset($this->localCardsByUID[$save_data["cuid"]])) {
                 $this->localCardsByUID[$save_data["cuid"]] = $dbid;
             }
-
             // determine current assignments to CATGEGORIES-type groups
             $cur_group_ids = $this->getCategoryTypeGroupsForUser($card);
 
@@ -406,6 +405,27 @@ final class SyncHandlerRoundcube implements SyncHandler
 
             $db->endTransaction();
         } catch (\Exception $e) {
+            // Duplicate UIDs occur in real addressbooks (contacts imported/copied without
+            // regenerating the UID). The unique constraint on cuid would drop the contact;
+            // fall back to updating the existing row instead and warn.
+            if (str_contains($e->getMessage(), "UNIQUE") && str_contains($e->getMessage(), "cuid")
+                && isset($save_data["cuid"])) {
+                $db->rollbackTransaction();
+                $existing = $db->get(["abook_id" => $abookId, "cuid" => $save_data["cuid"]], ["id"], "contacts");
+                if ($existing !== []) {
+                    try {
+                        $db->startTransaction(false);
+                        $db->storeContact($abookId, $etag, $uri, $card->serialize(), $save_data, (string) $existing[0]["id"]);
+                        $db->endTransaction();
+                        $this->localCardsByUID[$save_data["cuid"]] = (string) $existing[0]["id"];
+                        $logger->warning("Duplicate UID for $uri - updated existing contact instead of inserting");
+                        return;
+                    } catch (\Exception $e2) {
+                        $db->rollbackTransaction();
+                        $e = $e2;
+                    }
+                }
+            }
             $this->hadErrors = true;
             $logger->error("Failed to process changed card $uri: " . $e->getMessage());
             $db->rollbackTransaction();
