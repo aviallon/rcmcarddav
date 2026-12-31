@@ -37,6 +37,17 @@
 // Options: plain, base64, des_key, encrypted (default)
 // $prefs['_GLOBAL']['pwstore_scheme'] = 'encrypted';
 
+// How periodic addressbook syncs are performed (default: blocking).
+//  - blocking: the contacts page waits for the sync to complete before rendering (current behavior)
+//  - deferred: contacts are rendered immediately from the local cache and the sync runs in the
+//    background; the result is shown as a toast message. Recommended for slow CardDAV servers.
+//    Note: with deferred mode, contacts may be briefly stale until the background sync completes.
+// $prefs['_GLOBAL']['sync_mode'] = 'deferred';
+
+// HTTP timeout in seconds for DAV requests (default: 30). Without a timeout, a hung or very
+// slow CardDAV server would block Roundcube indefinitely.
+// $prefs['_GLOBAL']['dav_timeout'] = 30;
+
 // Specify minimum loglevels for logging for the plugin and the HTTP client
 // The following are possible: DEBUG, INFO, NOTICE, WARNING, ERROR, CRITICAL, ALERT, EMERGENCY
 // Defaults to ERROR

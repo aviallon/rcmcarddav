@@ -72,6 +72,9 @@ final class carddav extends rcube_plugin implements RcmInterface
      */
     private $abMgr;
 
+    /** @var bool Whether a deferred sync has already been scheduled for this request */
+    private $deferredSyncScheduled = false;
+
     /**
      * Provide information about this plugin.
      *
@@ -143,7 +146,11 @@ final class carddav extends rcube_plugin implements RcmInterface
         $infra->rc($this);
 
         // initialize carddavclient library
-        MStilkerich\CardDavClient\Config::init($infra->logger(), $infra->httpLogger());
+        $admPrefs = $infra->admPrefs();
+        MStilkerich\CardDavClient\Config::init($infra->logger(), $infra->httpLogger(), [
+            'timeout' => $admPrefs->davTimeout,
+            'connect_timeout' => min(15, $admPrefs->davTimeout),
+        ]);
     }
 
     /**
@@ -161,6 +168,8 @@ final class carddav extends rcube_plugin implements RcmInterface
 
         $rc->addHook('addressbooks_list', [$this, 'listAddressbooks']);
         $rc->addHook('addressbook_get', [$this, 'getAddressbook']);
+        // Background sync action for deferred sync mode (works on any task, incl. contacts)
+        $rc->registerAction('plugin.carddav.DeferredSync', [$this, 'actionDeferredSync']);
         $rc->addHook('addressbook_export', [$this, 'exportVCards']);
         $rc->addHook('contact_photo', [$this, 'contactPhoto']);
         // if preferences are configured as hidden by the admin, don't register the hooks handling preferences
@@ -469,14 +478,26 @@ final class carddav extends rcube_plugin implements RcmInterface
                 // Addressbook object, so it needs to be at the end of this constructor
                 $ts_syncdue = $abook->checkResyncDue();
                 if ($ts_syncdue <= 0) {
-                    $msgParam = [ 'name' => $abook->get_name() ];
-                    try {
-                        $msgParam['duration'] = (string) $abMgr->resyncAddressbook($abook);
-                        $rc->showMessage($rc->locText('AbSync_msg_ok', $msgParam), 'notice', false);
-                    } catch (Exception $e) {
-                        $msgParam['errormsg'] = $e->getMessage();
-                        $logger->error("Failed to sync addressbook: " . $msgParam['errormsg']);
-                        $rc->showMessage($rc->locText('AbSync_msg_fail', $msgParam), 'warning', false);
+                    $admPrefs = $infra->admPrefs();
+                    if ($admPrefs->syncMode === 'deferred'
+                        && $this->addressbookHasCachedContacts($abookId)
+                        && !$this->deferredSyncScheduled) {
+                        // Deferred sync mode: render the cached contacts immediately and trigger
+                        // the sync in the background from the page's JS (non-blocking).
+                        $this->deferredSyncScheduled = true;
+                        $rc->setEnv('carddavDeferredSync', $abookId);
+                        $rc->includeJS('carddav_deferred_sync.js');
+                        $logger->debug("Deferring sync of addressbook $abookId (sync_mode=deferred)");
+                    } else {
+                        $msgParam = [ 'name' => $abook->get_name() ];
+                        try {
+                            $msgParam['duration'] = (string) $abMgr->resyncAddressbook($abook);
+                            $rc->showMessage($rc->locText('AbSync_msg_ok', $msgParam), 'notice', false);
+                        } catch (Exception $e) {
+                            $msgParam['errormsg'] = $e->getMessage();
+                            $logger->error("Failed to sync addressbook: " . $msgParam['errormsg']);
+                            $rc->showMessage($rc->locText('AbSync_msg_fail', $msgParam), 'warning', false);
+                        }
                     }
                 }
             }
@@ -485,6 +506,57 @@ final class carddav extends rcube_plugin implements RcmInterface
         }
 
         return $p;
+    }
+
+    /**
+     * AJAX action: synchronize the given addressbook in the background (deferred sync mode).
+     *
+     * Invoked by carddav_deferred_sync.js on the contacts page when the plugin is configured
+     * with sync_mode=deferred. The result is reported via Roundcube's standard message pipeline
+     * (shown as a toast by the webmail client).
+     */
+    public function actionDeferredSync(): void
+    {
+        $infra = Config::inst();
+        $rc = $infra->rc();
+        $logger = $infra->logger();
+
+        $abookId = (string) $rc->inputValue('abookid', false);
+        try {
+            $abMgr = $this->abMgr;
+            // Throws if the addressbook does not belong to the current user
+            $abMgr->getAddressbookConfig($abookId);
+            $abook = $abMgr->getAddressbook($abookId);
+
+            $duration = $abMgr->resyncAddressbook($abook);
+            $rc->showMessage(
+                $rc->locText('DeferredSync_msg_ok', [ 'name' => $abook->get_name(), 'duration' => (string) $duration ]),
+                'notice',
+                false
+            );
+        } catch (Throwable $e) {
+            $logger->error("Deferred sync failed: " . $e->getMessage());
+            $rc->showMessage(
+                $rc->locText('DeferredSync_msg_fail', [ 'errormsg' => $e->getMessage() ]),
+                'warning',
+                false
+            );
+        }
+    }
+
+    /**
+     * Tells whether the local cache contains at least one contact of the given addressbook.
+     * Used to decide whether a deferred sync would leave the user staring at an empty
+     * addressbook (in which case a blocking sync is performed instead).
+     */
+    private function addressbookHasCachedContacts(string $abookId): bool
+    {
+        try {
+            $db = Config::inst()->db();
+            return count($db->get(['abook_id' => $abookId], ['id'], 'contacts')) > 0;
+        } catch (Exception $e) {
+            return false;
+        }
     }
 
     /**

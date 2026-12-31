@@ -200,6 +200,18 @@ final class AdminSettings
     public $deniedHosts = [];
 
     /**
+     * @var string Global preference "sync_mode": blocking | deferred
+     * @readonly
+     */
+    public $syncMode = 'blocking';
+
+    /**
+     * @var int Global preference "dav_timeout": HTTP timeout in seconds for DAV requests
+     * @readonly
+     */
+    public $davTimeout = 30;
+
+    /**
      * @var array<SpecialAbookType,SpecialAbookMatch> Match settings for special addressbooks
      */
     private $specialAbookMatchers = [];
@@ -255,6 +267,28 @@ final class AdminSettings
 
         $this->allowedInternalHosts = self::parseHostList($gprefs, 'allowed_internal_hosts', $logger);
         $this->deniedHosts = self::parseHostList($gprefs, 'denied_hosts', $logger);
+
+        // How periodic addressbook syncs are performed:
+        //  - blocking (default): the contacts page waits for the sync to finish before rendering
+        //  - deferred: contacts are rendered immediately from the local cache and the sync runs
+        //    in the background (triggered by page JS), with the result shown as a toast message.
+        //    Especially useful with slow CardDAV servers.
+        $this->syncMode = 'blocking';
+        if (isset($gprefs['sync_mode'])) {
+            $mode = strtolower(trim((string) $gprefs['sync_mode']));
+            if (in_array($mode, ['blocking', 'deferred'], true)) {
+                $this->syncMode = $mode;
+            } else {
+                $logger->error("Invalid sync_mode '$mode' in config.inc.php - using 'blocking'");
+            }
+        }
+
+        // HTTP timeout (seconds) for DAV requests; overrides the carddavclient library default.
+        // Without a timeout, a hung server would block Roundcube indefinitely.
+        $this->davTimeout = 30;
+        if (isset($gprefs['dav_timeout']) && is_numeric($gprefs['dav_timeout']) && (int) $gprefs['dav_timeout'] > 0) {
+            $this->davTimeout = (int) $gprefs['dav_timeout'];
+        }
 
         foreach (['loglevel' => $logger, 'loglevel_http' => $httpLogger] as $setting => $cfgdLogger) {
             if (($cfgdLogger instanceof RoundcubeLogger) && isset($gprefs[$setting])) {
